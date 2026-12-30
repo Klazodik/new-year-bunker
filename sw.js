@@ -1,6 +1,6 @@
 // Only the static game files go in this cache. Requests for photos never leave the browser.
 const prefix = 'new-year-bunker@'+new URL(self.registration.scope).pathname+'@';
-const version = prefix+'2';
+const version = prefix+'3';
 const dir = self.registration.scope;
 const launch = new URL('./',dir).href;
 // Keep the current offline game until the replacement files are ready.
@@ -11,7 +11,8 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
     const from=await caches.open(prior);
     const to=await caches.open(version);
     const urls=(await from.keys()).map(req=>req.url).filter(url=>url.startsWith(dir));
-    if(urls.length)await to.addAll(urls.map(url=>new Request(url,{cache:'reload'})));
+    urls.push(...['sani-scan.js','sani-deck.js','sani-judge.js'].map(x=>new URL(x,dir).href));
+    await to.addAll([...new Set(urls)].map(url=>new Request(url,{cache:'reload'})));
   }
   await self.skipWaiting();
 })()));

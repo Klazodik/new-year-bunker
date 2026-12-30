@@ -27,22 +27,54 @@ const ic=name=>`<svg aria-hidden="true" class="${name}" viewBox="0 0 24 24" fill
 const btn=(a,t,ico='',css='plain',extra='')=>`<button type="button" class="${css}" data-do="${a}" ${extra}>${ico?ic(ico):''}${t}</button>`;
 const names=['Здоровье','Хобби','Инвентарь','Секрет','Суперспособность','Персонаж','Происшествие'];
 const icons=['health','hobby','bag','lock','bolt','person','cards'];
-const order=[5,0,1,2,3,4], catOf=id=>deck[id].cat;
+const order=[5,0,1,2,3,4], catOf=id=>cardSet[id].cat;
 const key='new-year-bunker-v1@'+new URL('./',location.href).pathname+'@';
-function read(k,d){try{return JSON.parse(localStorage.getItem(key+k))??d}catch{return d}}
-function save(k,d){try{localStorage.setItem(key+k,JSON.stringify(d))}catch{}}
-let sound=!!read('sound',true), records=read('history',[]), round=read('round',null),active=0;
-if(!Array.isArray(records))records=[];records=records.filter(valid);
-if(!valid(round))round=null;
-function valid(r){return r&&Number.isInteger(r.event)&&deck[r.event]?.cat===6&&Array.isArray(r.players)&&r.players.length===deck[r.event].count&&r.players.every(p=>Array.isArray(p?.cards)&&p.cards.every(i=>Number.isInteger(i)&&i>=0&&i<150))}
-let screen=round?2:1, result=null, toastTimer, modalKind=null, voiceTask=null, speechSeq=0;
-const view=read('view',null);
-if(round&&view?.event===round.event){
- if(Number.isInteger(view.player)&&round.players[view.player])active=view.player;
- if(view.step===3&&!Judge.missing(round.event,round.players).length){
-   result=Judge.evaluate(round.event,round.players,deck);
-   if(result.ready)screen=3;
+const playerCount=n=>n+' '+(n>4?'игроков':'игрока');
+let illustrated=true,cardSet,referee,storage=key,round,records,active=0,result=null,screen=1;
+let toastTimer,modalKind=null,voiceTask=null,speechSeq=0,firstCards=[];
+function storageKey(k){return (k==='edition'||k==='sound'?key:storage)+k}
+function read(k,d){try{return JSON.parse(localStorage.getItem(storageKey(k)))??d}catch{return d}}
+function save(k,d){try{localStorage.setItem(storageKey(k),JSON.stringify(d))}catch{}}
+let sound=!!read('sound',true);
+function valid(r){
+ return !!r&&Number.isInteger(r.event)&&cardSet[r.event]?.cat===6&&Array.isArray(r.players)
+  &&(illustrated?r.players.length>=2&&r.players.length<=6:r.players.length===cardSet[r.event].count)
+  &&r.players.every(p=>Array.isArray(p?.cards)&&p.cards.every(i=>Number.isInteger(i)&&i>=0&&i<150));
+}
+function loadEdition(useSani,initial=false){
+ illustrated=useSani;
+ cardSet=illustrated?saniDeck:deck;
+ referee=illustrated?SaniJudge:Judge;
+ names[5]=illustrated?'Профессия':'Персонаж';
+ storage=key+(illustrated?'sani-':'');
+ records=read('history',[]);records=Array.isArray(records)?records.filter(valid):[];
+ round=read('round',null);if(!valid(round))round=null;
+ active=0;screen=1;result=null;firstCards=[];
+ if(illustrated&&!round){
+  const staged=read('staged',[]);
+  if(Array.isArray(staged))for(const id of staged){
+   if(Number.isInteger(id)&&id>=0&&id<150&&!firstCards.some(i=>catOf(i)===catOf(id)))firstCards.push(id);
+  }
  }
+ const view=read('view',null);
+ if(round){
+   if(initial&&view?.step!==1)screen=2;
+   if(view?.event===round.event){
+     if(Number.isInteger(view.player)&&round.players[view.player])active=view.player;
+     if(initial&&view.step===3&&!referee.missing(round.event,round.players).length){
+       result=referee.evaluate(round.event,round.players,cardSet);
+       if(result.ready)screen=3;
+     }
+   }
+ }
+}
+loadEdition(read('edition','sani')!=='classic',true);
+function switchEdition(useSani){
+ if(useSani===illustrated)return;
+ close();silence();
+ save('edition',useSani?'sani':'classic');
+ loadEdition(useSani);
+ render();
 }
 function toast(msg){const t=$('#toast');clearTimeout(toastTimer);t.textContent=msg;t.hidden=false;toastTimer=setTimeout(()=>t.hidden=true,3200)}
 function head(){
@@ -62,55 +94,89 @@ function close(){stopScan();modalKind=null;if(mod.open)mod.close();box.innerHTML
 mod.addEventListener('cancel',e=>{e.preventDefault();close()});
 mod.addEventListener('click',e=>{if(e.target===mod)close()});
 function render(reset=true){
- head();progress();
+ head();progress();document.body.classList.toggle('illustrated',illustrated);
  document.body.classList.toggle('busy',screen!==1);
  root.innerHTML=screen===1?startPage():screen===2?teamPage():verdictPage();
  $('#foot').innerHTML='<span class="privacy">'+ic('lock')+'Фото обрабатываются на устройстве</span><button type="button" class="phoneLink" data-do="phone"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5.5" y="1.8" width="13" height="20.4" rx="2.6"/><path d="M11 19h2M10 5h4"/></svg><span class="widePhone">Открыть на телефоне</span><span class="smallPhone">Игра на телефоне</span></button>';
+ if(illustrated)save('staged',firstCards);
  save('view',round?{event:round.event,step:screen,player:active}:null);
  save('round',round);if(reset)window.scrollTo(0,0);
 }
 function startPage(){return `<section class="home"><div class="welcome"><h1>Что случилось?</h1>
- <p>Отсканируйте карточку происшествия, чтобы начать раунд.</p>
+ <p>${illustrated&&!round?'Снимите одну карту целиком. Начните с происшествия или карт первого игрока.':'Отсканируйте карточку происшествия, чтобы начать раунд.'}</p>
+ <div class="editions" role="group" aria-label="Колода">
+  ${btn('edition:sani','<i class="swatches" aria-hidden="true"></i>Последние сани','','edition',`aria-pressed="${illustrated}"`)}
+  ${btn('edition:classic','Чёрно-белая','','edition',`aria-pressed="${!illustrated}"`)}
+ </div>
+ ${firstCards.length?`<div class="opening"><strong>Игрок 1 · ${firstCards.length} из 6 карт</strong>
+ ${firstCards.map(id=>btn('unstage:'+id,enc(cardSet[id].text)+ic('x'),'','staged',`aria-label="Убрать карту «${enc(cardSet[id].text)}»"`)).join('')}<small>Выберите происшествие, чтобы собрать команду.</small></div>`:''}
  <div class="actions">${btn('scan','Сканировать карту','scan','mainbtn')}${btn('upload','Загрузить фото','image','secondary')}${btn('events','Выбрать из колоды','cards')}${round?btn('step:2','Продолжить раунд','again','link'):''}</div></div>
  <figure class="portrait" aria-hidden="true"><img src="detective.webp" alt=""><b class="lens"></b><span class="star s0">✴</span><span class="star s1">✴</span><span class="star s2">✴</span></figure></section>`}
 function chooseEvent(id){
  if(round?.event===id){close();screen=2;render();return}
  if(round&&round.players.some(p=>p.cards.length)) {
-  stopScan();show('change','Сменить происшествие?',`<p>${enc(deck[id].text)}. Карты первых ${Math.min(round.players.length,deck[id].count)} игроков можно оставить.</p><div class="capture">${btn('keep:'+id,'Сохранить карты игроков','','mainbtn')}${btn('new:'+id,'Начать с пустой командой','','secondary')}${btn('close','Отмена')}</div>`);return
+  stopScan();show('change','Сменить происшествие?',`<p>${enc(cardSet[id].text)}. Карты первых ${illustrated?round.players.length:Math.min(round.players.length,cardSet[id].count)} игроков можно оставить.</p><div class="capture">${btn('keep:'+id,'Сохранить карты игроков','','mainbtn')}${btn('new:'+id,'Начать с пустой командой','','secondary')}${btn('close','Отмена')}</div>`);return
  }
  begin(id);
 }
 function begin(id,keep=false){
  close();result=null;active=0;screen=2;
- round={event:id,players:Array.from({length:deck[id].count},(_,i)=>keep&&round?.players[i]?round.players[i]:{name:'Игрок '+(i+1),cards:[]})};
- render();
+ const size=illustrated?(keep?round.players.length:3):cardSet[id].count;
+ round={event:id,players:Array.from({length:size},(_,i)=>keep&&round?.players[i]?round.players[i]:{name:'Игрок '+(i+1),cards:i===0?firstCards.slice():[]})};
+ firstCards=[];render();
+}
+function resizeParty(n,confirmed=false){
+ if(!illustrated||!round||n<2||n>6||!Number.isInteger(n))return;
+ const players=round.players;
+ if(n<players.length&&!confirmed&&players.slice(n).some((p,i)=>p.cards.length||p.name!=='Игрок '+(n+i+1))){
+  show('resize','Уменьшить команду?',`<p>Из этого раунда будут убраны ${players.slice(n).map(p=>enc(p.name)).join(', ')} и их карты.</p><div class="pair">${btn('close','Отмена','','secondary')}${btn('resizeYes:'+n,'Убрать','','mainbtn')}</div>`);
+  return;
+ }
+ if(confirmed)close();
+ while(players.length<n){
+   let i=players.length+1;
+   while(players.some(p=>p.name==='Игрок '+i))i++;
+   players.push({name:'Игрок '+i,cards:[]});
+ }
+ players.length=n;active=Math.min(active,n-1);result=null;render(false);
+}
+function showTwist(andFinish=false){
+ if(!illustrated||!round)return;
+ round.twist=true;render(false);
+ if(andFinish)show('twist','Поворот',`<p class="twistStory">${enc(cardSet[round.event].task)}</p><p class="hint">Обсудите, как команда справится с новым условием. Можно раскрыть ещё карты.</p>
+ <div class="pair">${btn('close','К команде','','secondary')}${btn('resolve','Узнать вердикт','','mainbtn')}</div>`);
+}
+function scenarioTools(e,players){
+ if(!illustrated)return `<p class="task">${enc(e.task)}</p>`;
+ return `<div class="twist">${round.twist?`<strong>Поворот</strong><p>${enc(e.task)}</p>`:btn('twist','Раскрыть поворот','bolt','link')}</div>
+ <div class="party" role="group" aria-label="Размер команды"><span>Игроков</span>${[2,3,4,5,6].map(n=>btn('resize:'+n,n,'','sizeBtn',`aria-label="${playerCount(n)}" aria-pressed="${players.length===n}"`)).join('')}</div>`;
 }
 function holder(id){return round?.players.findIndex(p=>p.cards.includes(id))??-1}
 function has(p,cat){return p.cards.some(id=>catOf(id)===cat)}
 function slot(p,g){return p.cards.find(id=>catOf(id)===g)}
-function needs(g,p){const meta=Judge.scene(round.event);return !has(p,g)&&(g===5||meta.all.includes(g)||meta.any.includes(g)&&!round.players.some(w=>has(w,g)))}
-function ready(p){return has(p,5)&&Judge.scene(round.event).all.every(g=>has(p,g))}
+function needs(g,p){const meta=referee.scene(round.event);return !has(p,g)&&(g===5||meta.all.includes(g)||meta.any.includes(g)&&!round.players.some(w=>has(w,g)))}
+function ready(p){return has(p,5)&&referee.scene(round.event).all.every(g=>has(p,g))}
 function teamPage(){
- const {players,event}=round,e=deck[event],p=players[active],miss=Judge.missing(event,players);
+ const {players,event}=round,e=cardSet[event],p=players[active],miss=referee.missing(event,players);
  const left=players.filter(w=>!has(w,5)).length;
- const notes=miss.filter(x=>!x.includes('добавьте персонажа'));
- let what=left?`Персонажи · ${players.length-left} из ${players.length}`:notes.shift()||'Команда готова к проверке';
+ const notes=miss.filter(x=>!x.includes(illustrated?'добавьте профессию':'добавьте персонажа'));
+ let what=left?`${illustrated?'Профессии':'Персонажи'} · ${players.length-left} из ${players.length}`:notes.shift()||'Команда готова к проверке';
  const tabs=players.map((v,i)=>btn('player:'+i,`<span>${enc(v.name)}</span>`,ready(v)?'tick':'',`${active===i?'selected ':''}${ready(v)?'done':''}`,`aria-pressed="${active===i}"`)).join('');
  const slots=order.map(g=>{
-   const id=slot(p,g),card=deck[id],need=needs(g,p);
-   return `<div class="slot"><button type="button" class="pick" data-do="cat:${g}">${ic(icons[g])}<span class="lines">${card?`<small>${names[g]}</small>${enc(card.text)}`:names[g]+(need?` <span class="req">${g===5||Judge.scene(event).all.includes(g)?'обязательно':'нужно команде'}</span>`:'')}</span>${card?'':ic('plus')}</button>
+   const id=slot(p,g),card=cardSet[id],need=needs(g,p);
+   return `<div class="slot"><button type="button" class="pick" data-do="cat:${g}">${ic(icons[g])}<span class="lines">${card?`<small>${names[g]}</small>${enc(card.text)}`:names[g]+(need?` <span class="req">${g===5||referee.scene(event).all.includes(g)?'обязательно':'нужно команде'}</span>`:'')}</span>${card?'':ic('plus')}</button>
    ${card?btn('drop:'+id,'','x','iconbtn',`aria-label="Убрать карту «${enc(card.text)}»"`):''}</div>`
  }).join('');
  const next=players.findIndex((w,i)=>i>active&&!ready(w));
  let to=next>=0?next:players.findIndex((w,i)=>i!==active&&!ready(w));
  if(to<0)to=(active+1)%players.length;
- return `<section class="workspace"><div class="case"><div class="row"><span class="lite">${ic('users')} Команда из ${players.length} игроков</span>${btn('change','Сменить карту','','link')}</div><h1>${enc(e.text)}</h1><p>${enc(e.story)}</p><p class="task">${enc(e.task)}</p>
- <div class="inform ${miss.length?'':'good'}">${ic(miss.length?'cards':'tick')}<div>${enc(what)}<small>${notes.length?enc(notes.join(' · ')):miss.length?(left?'Начните с персонажей. Добавляйте раскрытые карты по желанию.':'Добавьте обязательные карты, чтобы открыть вердикт.'):'Для успеха нужно набрать '+Judge.threshold(event)+' из 100 баллов.'}</small></div></div>
+ return `<section class="workspace"><div class="case"><div class="row"><span class="lite">${ic('users')} ${illustrated?'Последние сани':'Команда из '+players.length+' игроков'}</span>${btn('change','Сменить карту','','link')}</div><h1>${enc(e.text)}</h1><p>${enc(e.story)}</p>${scenarioTools(e,players)}
+ <div class="inform ${miss.length?'':'good'}">${ic(miss.length?'cards':'tick')}<div>${enc(what)}<small>${notes.length?enc(notes.join(' · ')):miss.length?(left?(illustrated?'Каждому нужна профессия. Остальные карты добавляйте по мере раскрытия.':'Начните с персонажей. Добавляйте раскрытые карты по желанию.'):'Добавьте обязательные карты, чтобы открыть вердикт.'):'Для успеха нужно набрать '+referee.threshold(event)+' из 100 баллов.'}</small></div></div>
  <div class="row">${btn('reset','Сбросить раунд','again','link')}</div></div>
- <div class="personbox"><div class="tabs">${tabs}</div><div class="insidePerson">
+ <div class="personbox"><div class="tabs${players.length>4?' many':''}">${tabs}</div><div class="insidePerson">
  <div class="row names">${btn('edit',enc(p.name)+ic('edit'),'','editname','aria-label="Изменить имя"')}<span class="count">${p.cards.length} из 6 карт</span></div>
  <div class="pair">${btn('scan','Сканировать','scan','mainbtn')}${btn('upload','Фото','image','secondary')}</div>
- <p class="hint">Снимайте по одной карте или выберите её по категории.</p>
+ <p class="hint">${illustrated?'Одна карта в кадре. Держите её вертикально, полосой вверх.':'Снимайте по одной карте или выберите её по категории.'}</p>
  <div class="slots">${slots}</div>
  ${miss.length?`<p id="requiredState">${enc(miss[0])}</p>`:''}
  <div class="roundActions ${!miss.length?'singleAction':''}">${miss.length?btn('player:'+to,'Другой игрок','person','secondary'):''}${btn('decide','Узнать вердикт','target','mainbtn',miss.length?'disabled':'')}</div></div></div></section>`
@@ -133,10 +199,10 @@ function norm(s){return s.toLowerCase().replace(/ё/g,'е').replace(/[^а-яa-z0
 function fill(){
  const query=norm($('#find').value),isEvent=filter===6;
  if(!isEvent){$('.filters').innerHTML=[...order,-1].map(g=>btn('filter:'+g,names[g]||'Все','',filter===g?'on':'',`aria-pressed="${filter===g}"`)).join('')}
- let list=deck.filter(d=>(d.cat===filter||(filter===-1&&d.cat!==6))&&norm([d.text,d.story,d.task].join(' ')).includes(query));
+ let list=cardSet.filter(d=>(d.cat===filter||(filter===-1&&d.cat!==6))&&norm([d.text,d.story,d.task].join(' ')).includes(query));
  $('#options').innerHTML=list.map(c=>{
   const owner=holder(c.id);
-  const label=isEvent?`${c.count} игрока · ${enc(c.story)}`:owner>=0?'Уже у игрока «'+enc(round.players[owner].name)+'»':names[c.cat];
+  const label=isEvent?`${illustrated?'':playerCount(c.count)+' · '}${enc(c.story)}`:owner>=0?'Уже у игрока «'+enc(round.players[owner].name)+'»':names[c.cat];
   return `<button type="button" class="option" data-do="select:${c.id}" ${owner>=0?'disabled':''}><span><b>${enc(c.text)}</b><small>${label}</small></span>${ic(owner>=0?'tick':'plus')}</button>`
  }).join('')||'<p class="note">Здесь совпадений нет. Попробуйте другое слово или категорию.</p>';
 }
@@ -149,7 +215,7 @@ function selectCard(id){
  if(id>=150)return chooseEvent(id);
  const cur=slot(round.players[active],catOf(id));
  if(cur!==undefined&&cur!==id){
-  show('replace','Заменить карту?',`<p class="hint">${enc(deck[cur].text)}</p><p><b>${enc(deck[id].text)}</b></p><div class="pair">${btn('close','Отмена','','secondary')}${btn('replace:'+id,'Заменить','','mainbtn')}</div>`);return;
+  show('replace','Заменить карту?',`<p class="hint">${enc(cardSet[cur].text)}</p><p><b>${enc(cardSet[id].text)}</b></p><div class="pair">${btn('close','Отмена','','secondary')}${btn('replace:'+id,'Заменить','','mainbtn')}</div>`);return;
  }
  setCard(id);render(false);if(queue.length)nextFile();else close()
 }
@@ -169,7 +235,7 @@ function say(r){
  }catch{fail()}
 }
 function finish(){
- const r=Judge.evaluate(round.event,round.players,deck);
+ const r=referee.evaluate(round.event,round.players,cardSet);
  if(!r.ready){toast(r.missing[0]);return}
  result=r;screen=3;
  const rec={...JSON.parse(JSON.stringify(round)),time:Date.now()};
@@ -180,33 +246,43 @@ function report(r,players){
  return `<div class="scoreBox"><div class="scoreTop"><strong>${r.score} из 100 баллов</strong><span>Порог успеха — ${r.threshold}</span></div>
  <div class="bar"><b class="${r.success?'win':'lose'}" style="width:${r.score}%"></b><span style="left:${r.threshold}%"></span></div>
  ${r.details.map((d,i)=>{
-   const hero=deck[slot(players[i],5)],card=deck[d.cardId],bk=d.breakdown;
+   const hero=cardSet[slot(players[i],5)],card=cardSet[d.cardId],bk=d.breakdown;
    return `<div class="contribution"><div><strong>${enc(d.name)} · ${enc(d.role)}</strong><small>${enc(hero.text)}</small>
    <p>${enc(d.reason)}</p><details><summary>${d.level===2?'Точное совпадение':d.level===1?'Помогает':'Без бонуса'} · ${enc(card.text)}</summary>
-   <p class="tiny">Базовые ${bk.base} · за роль +${bk.match} · за поддержку +${bk.support} · за условие +${bk.key} · за помехи −${bk.cost}</p>
-   <div class="tiny">${players[i].cards.map(id=>enc(deck[id].text)).join(' · ')}</div></details></div><b class="points ${d.points>=r.threshold?'win':'lose'}">${d.points}</b></div>`
+   <p class="tiny">Базовые ${bk.base} · за роль +${bk.match} · за поддержку +${bk.support} · за ${illustrated?'поворот':'условие'} +${bk.key} · за помехи −${bk.cost}</p>
+   <div class="tiny">${players[i].cards.map(id=>enc(cardSet[id].text)).join(' · ')}</div></details></div><b class="points ${d.points>=r.threshold?'win':'lose'}">${d.points}</b></div>`
  }).join('')}
  <p class="hint">${enc(r.tip)}</p></div>`
 }
 const outcomeText=r=>r.success?'Команда справилась!':'Команда не справилась';
 function verdictPage(){
- return `<section class="outcome"><div class="verdict"><div class="medal">${enc(deck[round.event].text)}${btn('speak','Озвучить','volume','link')}</div>
+ return `<section class="outcome"><div class="verdict"><div class="medal">${enc(cardSet[round.event].text)}${btn('speak','Озвучить','volume','link')}</div>
  <h1 class="${result.success?'win':'lose'}">${outcomeText(result)}</h1><p>${enc(result.story)}</p></div>
  ${report(result,round.players)}
  <div class="pair">${btn('step:2','Изменить команду','users','secondary')}${btn('fresh','Новый раунд','again','mainbtn')}</div></section>`
 }
 function roundHistory(){
  const body=records.map((r,i)=>{
-  const v=Judge.evaluate(r.event,r.players,deck);
-  return btn('review:'+i,`<span><b>${enc(deck[r.event].text)}</b><small>${new Date(r.time).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})} · ${r.players.length} игрока</small></span><b class="${v.success?'win':'lose'}">${v.success?'Успех':'Провал'} · ${v.score}</b>`,'','option');
+  const v=referee.evaluate(r.event,r.players,cardSet);
+  return btn('review:'+i,`<span><b>${enc(cardSet[r.event].text)}</b><small>${new Date(r.time).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})} · ${playerCount(r.players.length)}</small></span><b class="${v.success?'win':'lose'}">${v.success?'Успех':'Провал'} · ${v.score}</b>`,'','option');
  }).join('');
- show('history','История раундов',body?`<div class="list">${body}</div>${btn('wipe','Очистить историю','','plain all')}`:'<p>Пока нет завершённых раундов. После первого вердикта здесь появятся состав команды, баллы и итог.</p>');
+ show('history',illustrated?'История · Последние сани':'История · Чёрно-белая',body?`<div class="list">${body}</div>${btn('wipe','Очистить историю','','plain all')}`:'<p>Пока нет завершённых раундов. После первого вердикта здесь появятся состав команды, баллы и итог.</p>');
 }
 function review(i){
- const rec=records[i],v=Judge.evaluate(rec.event,rec.players,deck);
- show('review',deck[rec.event].text,`<h3>${outcomeText(v)}</h3><p>${enc(v.story)}</p>${report(v,rec.players)}${btn('history','Все раунды','history','plain all')}`)
+ const rec=records[i],v=referee.evaluate(rec.event,rec.players,cardSet);
+ show('review',cardSet[rec.event].text,`<h3>${outcomeText(v)}</h3><p>${enc(v.story)}</p>${report(v,rec.players)}${btn('history','Все раунды','history','plain all')}`)
 }
 function rules(){
+ if(illustrated){
+   show('help','Последние сани',`<h3>1. Снимите карту</h3>
+   <p>Используйте колоду с картинками из 156 карт. Положите одну вырезанную карту на тёмный стол. Поместите её целиком в рамку, цветной полосой вверх. Убедитесь, что видны рисунок и заголовок. Нажмите на совпавший текст.</p>
+   <p>На последней странице PDF справа расположены шесть происшествий. Можно начать с любого из них или сначала собрать карты первого игрока.</p>
+   <h3>2. Соберите команду</h3><p>Выберите от двух до шести участников. Каждому добавьте профессию. Сканируйте остальные карты по мере раскрытия. В галерее можно выбрать до шести отдельных фото одного игрока. Для ручного выбора нажмите на категорию.</p>
+   <h3>3. Раскройте поворот</h3><p>Предложите свой план, откройте «Поворот» и обсудите новое условие. Затем нажмите «Узнать вердикт». Ведущий оценивает карты, разговоры он не слушает.</p>
+   <h3>Как считается результат?</h3><p>Ведущий выбирает лучшее распределение ролей. У каждого 44 базовых балла. Подходящая карта даёт 14 или 30 баллов, поддержка — до 6. За решение поворота можно получить ещё 3 балла. Помехи отнимают 15 или 23 балла. Средний балл команды сравнивается с порогом происшествия.</p>
+   <h3>Другая колода</h3><p>Для старых горизонтальных карт на первом шаге выберите «Чёрно-белая». Раунды и история двух колод сохраняются отдельно на этом устройстве. Фото обрабатываются в браузере.</p>${btn('close','Понятно','','mainbtn all')}`);
+   return;
+ }
  show('help','Как играть',`<h3>1. Выберите происшествие</h3><p>Наведите камеру на одну вырезанную карту. Подойдёт фотография из галереи или выбор из колоды вручную. Проверьте предложенный текст.</p>
  <h3>2. Соберите команду</h3><p>В зависимости от происшествия понадобятся три или четыре игрока. Откройте вкладку игрока и добавьте его персонажа. Нажмите на имя, чтобы поменять его.</p>
  <p>Сканируйте раскрытые характеристики по одной. Можно загрузить сразу до шести фотографий одного игрока. На каждой должна быть одна карта. Вручную карту можно выбрать по названию категории.</p>
@@ -220,7 +296,7 @@ function rules(){
 function resetAsk(){
  show('reset','Сбросить раунд?',`<p>Текущий состав и выбранные карты будут сброшены. Завершённые раунды останутся в истории.</p><div class="pair">${btn('close','Отмена','','secondary')}${btn('fresh','Сбросить','','mainbtn')}</div>`)
 }
-function fresh(){close();silence();round=null;active=0;result=null;screen=1;render()}
+function fresh(){close();silence();firstCards=[];round=null;active=0;result=null;screen=1;render()}
 function move(step){
  silence();close();screen=step;
  if(screen===2&&!round)screen=1;
@@ -237,24 +313,22 @@ function releaseCamera(){
 function stopScan(){generation++;releaseCamera();queue=[];batch=0;photoNo=0;source=''}
 function shutdownWorker(){
  if(worker)worker.terminate();worker=null;
- for(const fn of pending.values())fn([]);pending.clear()
+ for(const fn of pending.values())fn(null);pending.clear()
 }
 function runMatch(img){
- const fallback=()=>{try{return scanCard(img,'all')}catch{return[]}};
+ const useSani=illustrated;
+ const fallback=()=>{try{return useSani?scanSani(img):scanCard(img,'all')}catch{return[]}};
  if(!window.Worker)return Promise.resolve(fallback());
  try{
   if(!worker){
-   const code=$('script#matcher').textContent;
-   let url=code.trim()?URL.createObjectURL(new Blob([code,'\nself.onmessage=e=>{let result=[];try{result=scanCard(e.data.img,"all")}catch{}self.postMessage({id:e.data.id,result})}'],{type:'text/javascript'})):'worker.js';
-   worker=new Worker(url);
-   if(url.startsWith('blob:'))URL.revokeObjectURL(url);
+   worker=new Worker('worker.js');
    worker.onmessage=e=>{pending.get(e.data.id)?.(e.data.result);pending.delete(e.data.id)};
    worker.onerror=e=>{e.preventDefault();shutdownWorker()};
   }
   return new Promise(resolve=>{
    let id=++seq,timer=setTimeout(()=>{if(pending.has(id)){pending.delete(id);resolve(fallback())}},4500);
-   pending.set(id,a=>{clearTimeout(timer);resolve(a.length?a:fallback())});
-   worker.postMessage({id,img});
+   pending.set(id,a=>{clearTimeout(timer);resolve(a??fallback())});
+   worker.postMessage({id,img,illustrated:useSani});
   });
  }catch{return Promise.resolve(fallback())}
 }
@@ -271,26 +345,30 @@ function canvasOf(input,fit=0){
  return {canvas:c,data:ctx.getImageData(0,0,c.width,c.height)};
 }
 const isEvent=()=>screen===1;
-const ratio=()=>isEvent()?105/59.4:59.4/42;
-const scanTitle=()=>isEvent()?'Карта происшествия':'Сканер · '+round.players[active].name;
+const ratio=()=>illustrated?0.708:isEvent()?105/59.4:59.4/42;
+const opening=()=>illustrated&&isEvent()&&!round;
+const scanTitle=()=>isEvent()?(illustrated?'Последние сани':'Карта происшествия'):'Сканер · '+round.players[active].name;
 const altPick=()=>btn('manual','Выбрать из колоды','cards','plain all');
-const pickHint=()=>isEvent()?'Происшествие':'Персонаж или характеристика';
+const pickHint=()=>opening()?'Происшествие или карта первого игрока':isEvent()?'Происшествие':illustrated?'Профессия или характеристика':'Персонаж или характеристика';
 function fileButton(kind){
  if(modalKind==='camera'){generation++;releaseCamera();show('cameraFail','Снимок карточки',`<p>Выберите готовую фотографию или вернитесь к камере.</p>${scanOptions()}`)}
  const el=$(kind==='native'?'#native':'#photos');
- el.value='';el.multiple=kind!=='native'&&!isEvent();el.click()
+ el.value='';el.multiple=kind!=='native'&&(!isEvent()||opening());el.click()
 }
 function camFail(){
  releaseCamera();show('cameraFail','Снимок карточки',`<p>Прямой доступ к камере недоступен. Разрешите его в браузере или откройте камеру телефона кнопкой ниже.</p>
  <p class="hint">Снимите одну карту целиком на тёмном фоне.</p><div class="capture">${btn('native','Сделать фото','camera','mainbtn')}${btn('upload','Загрузить фото','image','secondary')}${altPick()}</div>`);
 }
-function matchStrong(a){return !!a[0]&&a[0].score>=.4&&a[0].score-(a[1]?.score||0)>=.08}
-function correctKind(a){return !!a[0]&&(a[0].id>=150)===isEvent()}
+function matchStrong(a){
+ return !!a[0]&&a[0].score>=(illustrated?.635:.4)&&a[0].score-(a[1]?.score||0)>=(illustrated?.048:.08);
+}
+function correctKind(a){return !!a[0]&&(opening()||(a[0].id>=150)===isEvent())}
 async function camera(){
  stopScan();const token=generation;source='live';
  if(!navigator.mediaDevices?.getUserMedia)return camFail();
- show('camera',scanTitle(),`<p>${pickHint()}. Поместите одну карту в рамку, текстом вверх. Держите телефон параллельно столу.</p>
- <div class="view" style="--ratio:${ratio()}"><video id="film" autoplay playsinline muted></video><span class="lens"></span><span class="working" id="status">Ждём разрешения камеры…</span></div>
+ show('camera',scanTitle(),`<p>${illustrated?'Поместите в рамку одну карту целиком, цветной полосой вверх.':pickHint()+'. Поместите одну карту в рамку, текстом вверх. Держите телефон параллельно столу.'}</p>
+ <div class="view liveView" style="--ratio:${ratio()}"><video id="film" autoplay playsinline muted></video><span class="lens"></span></div>
+ <div class="scanState" id="status" role="status">Ждём разрешения камеры…</div>
  <div class="capture">${btn('snap','Снять карту','camera','mainbtn','id="snapButton" disabled')}${btn('upload','Загрузить фото','image','secondary')}${altPick()}</div>`);
  try{
   const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
@@ -304,10 +382,12 @@ async function camera(){
    try{
     const shot=canvasOf(v,ratio());const arr=await runMatch(shot.data);
     if(token!==generation)return;
-    const ok=matchStrong(arr)&&correctKind(arr)&&!(screen===2&&holder(arr[0].id)>=0);
+    const strong=matchStrong(arr);
+    const used=strong&&(screen===2?holder(arr[0].id)>=0:opening()&&firstCards.includes(arr[0].id));
+    const ok=strong&&correctKind(arr)&&!used;
     if(ok&&last===arr[0].id){generation++;releaseCamera();return candidates(shot.canvas,arr)}
     last=ok?arr[0].id:null;
-    $('#status').textContent=ok?'Подержите неподвижно…':matchStrong(arr)&&!correctKind(arr)?'Нужна другая категория':'Ищу карту…';
+    $('#status').textContent=ok?'Подержите неподвижно…':used?'Эта карта уже добавлена':strong&&!correctKind(arr)?'Нужна другая категория':'Ищу карту…';
    }catch{}
    if(token===generation)loop=setTimeout(auto,500)
   }
@@ -320,7 +400,7 @@ function snap(){
  releaseCamera();processShot(shot,++generation)
 }
 async function processShot(sh,token){
- show('wait','Сверяю с колодой…',`<div class="view" style="--ratio:${ratio()}"><img alt="Карточка" src="${sh.canvas.toDataURL('image/jpeg',.84)}"></div>`);
+ show('wait','Сверяю с колодой…',`<div class="view shotView" style="--ratio:${ratio()}"><img alt="Карточка" src="${sh.canvas.toDataURL('image/jpeg',.84)}"></div>`);
  const arr=await runMatch(sh.data);
  if(token!==generation)return;
  candidates(sh.canvas,arr)
@@ -348,32 +428,64 @@ function scanOptions(){
 }
 function filesChanged(e){
  const files=Array.from(e.target.files||[]);e.target.value='';if(!files.length)return;
- stopScan();source=e.target.id==='native'?'native':'files';queue=files.slice(0,isEvent()?1:6);batch=queue.length;
+ stopScan();source=e.target.id==='native'?'native':'files';queue=files.slice(0,opening()?7:isEvent()?1:6);batch=queue.length;
  if(files.length>batch)toast('Взяты первые '+batch+' фото.');nextFile();
 }
 $('#photos').onchange=filesChanged;$('#native').onchange=filesChanged;
 function candidateButton(id,top){
- const c=deck[id],who=holder(id);let note=names[c.cat],add='+';
- if(who>=0)note+=' · уже у игрока «'+enc(round.players[who].name)+'»';
- else if(c.cat!==6&&slot(round.players[active],c.cat)!==undefined)note+=' · заменить текущую';
- else if(c.cat===6)note+=' · '+c.count+' игрока';
- return btn('accept:'+id,`<span><small class="tiny">${note}</small><b>${enc(c.text)}</b></span>${ic(who>=0?'tick':'plus')}`,'',top?'choice top':'choice',who>=0?'disabled':'')
+ const c=cardSet[id],who=holder(id);
+ const staged=opening()&&firstCards.includes(id);
+ let note=names[c.cat];
+ if(staged)note+=' · уже добавлена';
+ else if(who>=0)note+=' · уже у игрока «'+escName(who)+'»';
+ else if(c.cat===6)note+=illustrated?' · Последние сани':' · '+playerCount(c.count);
+ else if(opening())note+=' · Игрок 1';
+ else if(round&&slot(round.players[active],c.cat)!==undefined)note+=' · заменить текущую';
+ const locked=staged||who>=0;
+ return btn('accept:'+id,`<span><small class="tiny">${note}</small><b>${enc(c.text)}</b></span>${ic(locked?'tick':'plus')}`,'',top?'choice top':'choice',locked?'disabled':'');
 }
+function escName(i){return enc(round.players[i].name)}
 function candidates(canvas,arr){
  const wrong=matchStrong(arr)&&!correctKind(arr);
- const options=arr.filter(r=>(r.id>=150)===isEvent()&&r.score>=.17).slice(0,3);
+ const options=arr.filter(r=>(opening()||(r.id>=150)===isEvent())&&r.score>=(illustrated?.47:.17)).slice(0,3);
  const good=matchStrong(arr)&&!wrong;
- const weak=(!options[0]||options[0].score<.25);
- const title=batch>1?`Фото ${photoNo} из ${batch} · ${round.players[active].name}`:good?'Проверьте карту':'Сверьте с колодой';
- const hint=wrong?`Это «${names[deck[arr[0].id].cat]}». Сейчас нужна карта из другой стопки. ${pickHint()}.`:weak?'Текст плохо виден. Снимите одну карту крупнее на тёмном фоне.':good?isEvent()?'Нажмите на карту, чтобы начать раунд.':`Нажмите на карту, чтобы добавить её игроку «${enc(round.players[active].name)}».`:'Не удалось точно определить карту. Выберите совпадение или переснимите.';
+ const weak=(!options[0]||options[0].score<(illustrated?.47:.25));
+ const label=opening()?'Последние сани':isEvent()?'Происшествие':escName(active);
+ const title=batch>1?`Фото ${photoNo} из ${batch} · ${label}`:good?'Проверьте карту':'Сверьте с колодой';
+ let hint;
+ if(wrong)hint=`Это «${enc(cardSet[arr[0].id].text)}». Сейчас нужна другая карта. ${pickHint()}.`;
+ else if(weak)hint=illustrated?'Карта не распознана. Снимите её крупнее на тёмном фоне. В кадре должны быть видны цветная полоса, картинка и края карты.':'Текст плохо виден. Снимите одну карту крупнее на тёмном фоне.';
+ else if(!good)hint='Проверьте текст. Выберите совпадение или переснимите.';
+ else if(options[0].id>=150)hint='Нажмите на карту, чтобы начать раунд.';
+ else if(opening()&&firstCards.includes(options[0].id))hint='Эта карта уже у первого игрока. Снимите следующую.';
+ else if(!isEvent()&&holder(options[0].id)>=0)hint='Эта карта уже в команде. Снимите следующую.';
+ else if(opening())hint='Нажмите на карту, чтобы сохранить её для первого игрока. Затем отсканируйте происшествие.';
+ else hint=`Нажмите на карту, чтобы добавить её игроку «${escName(active)}».`;
  const found=wrong||weak?'':candidateButton(options[0].id,true)+(options.length>1?`<details ${good?'':'open'}><summary>Другие варианты</summary>${options.slice(1).map(o=>candidateButton(o.id,false)).join('')}</details>`:'');
- show('confirm',title,`<div class="view" style="--ratio:${ratio()};max-height:24dvh;margin:0 auto 15px"><img alt="Снимок карточки" src="${canvas.toDataURL('image/jpeg',.87)}"></div><p class="${good?'hint':'warning'}">${hint}</p>${found}${scanOptions()}`)
+ show('confirm',title,`<div class="view shotView" style="--ratio:${ratio()};max-height:24dvh;margin:0 auto 15px"><img alt="Снимок карточки" src="${canvas.toDataURL('image/jpeg',.87)}"></div><p class="${good?'hint':'warning'}">${hint}</p>${found}${scanOptions()}`)
 }
 function acceptScan(id,force=false){
- if(id>=150)return chooseEvent(id);
- const c=deck[id],old=slot(round.players[active],c.cat);
+ if(id>=150){
+   const queued=opening()?queue.slice():[], total=batch,index=photoNo,src=source;
+   chooseEvent(id);
+   if(queued.length&&screen===2){queue=queued;batch=total;photoNo=index;source=src;nextFile()}
+   return;
+ }
+ if(opening()){
+   const old=firstCards.find(i=>catOf(i)===catOf(id));
+   if(!force&&old!==undefined){
+    show('scanReplace','Заменить карту?',`<p>${enc(cardSet[old].text)}</p><p><strong>${enc(cardSet[id].text)}</strong></p><div class="pair">${btn('skip','Пропустить','','secondary')}${btn('force:'+id,'Заменить','','mainbtn')}</div>`);return;
+   }
+   firstCards=firstCards.filter(i=>i!==old);firstCards.push(id);render(false);
+   if(queue.length)return nextFile();
+   if(source==='live'||source==='native'){
+    show('added','Карта добавлена',`<p>Игрок 1 · ${names[catOf(id)]}</p><p><b>${enc(cardSet[id].text)}</b></p><div class="capture">${btn(source==='live'?'scan':'native','Следующая карта','scan','mainbtn')}${btn('events','Выбрать происшествие','cards','secondary')}</div>`);
+   }else{close();toast('Карта сохранена для первого игрока.')}
+   return;
+ }
+ const c=cardSet[id],old=slot(round.players[active],c.cat);
  if(!force&&old!==undefined){
-  show('scanReplace','Заменить карту?',`<p>${enc(deck[old].text)}</p><p><strong>${enc(c.text)}</strong></p><div class="pair">${btn('skip','Пропустить','','secondary')}${btn('force:'+id,'Заменить','','mainbtn')}</div>`);return
+  show('scanReplace','Заменить карту?',`<p>${enc(cardSet[old].text)}</p><p><strong>${enc(c.text)}</strong></p><div class="pair">${btn('skip','Пропустить','','secondary')}${btn('force:'+id,'Заменить','','mainbtn')}</div>`);return
  }
  if(!setCard(id))return;
  render(false);if(queue.length)return nextFile();
@@ -406,7 +518,13 @@ document.addEventListener('click',e=>{
   case 'edit':editName();break;
   case 'replace':setCard(n);render(false);if(queue.length)nextFile();else close();break;
   case 'drop':round.players[active].cards=round.players[active].cards.filter(id=>id!==n);render(false);break;
-  case 'decide':finish();break;
+  case 'decide':if(illustrated&&!round.twist)showTwist(true);else finish();break;
+  case 'twist':showTwist();break;
+  case 'resolve':close();finish();break;
+  case 'resize':resizeParty(n);break;
+  case 'resizeYes':resizeParty(n,true);break;
+  case 'edition':switchEdition(value==='sani');break;
+  case 'unstage':firstCards=firstCards.filter(i=>i!==n);render(false);break;
   case 'reset':resetAsk();break;
   case 'fresh':fresh();break;
   case 'review':review(n);break;

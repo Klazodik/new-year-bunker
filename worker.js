@@ -1,2 +1,6 @@
-importScripts('./scanner.js');
-self.onmessage=e=>{let result=[];try{result=scanCard(e.data.img,'all')}catch{}self.postMessage({id:e.data.id,result})};
+importScripts('./scanner.js','./sani-scan.js');
+self.onmessage=({data})=>{
+ let result;
+ try{result=data.illustrated?scanSani(data.img):scanCard(data.img,'all')}catch{result=null}
+ self.postMessage({id:data.id,result});
+};

@@ -68,11 +68,12 @@
  });
  if(!('serviceWorker' in navigator)||!window.isSecureContext||!window.caches)return state('failed');
  const safety=setTimeout(()=>{if(offline==='wait')state('failed')},25000);
- const version='new-year-bunker@'+new URL('./',location.href).pathname+'@2';
+ const version='new-year-bunker@'+new URL('./',location.href).pathname+'@3';
  const dir=new URL('./',location.href);
  const launch=dir.href;
  const urls=[
   './', 'app.css', 'app.js', 'phone.js', 'deck.js', 'judge.js', 'scanner.js', 'worker.js',
+  'sani-scan.js', 'sani-deck.js', 'sani-judge.js',
   'detective.webp', 'forest.webp', 'app.webmanifest', 'QR-Bunker.png',
   'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-safe.png',
   'fonts/Oswald_700Bold.woff','fonts/IBMPlexSans_400Regular.woff',
