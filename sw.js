@@ -1,9 +1,20 @@
 // Only the static game files go in this cache. Requests for photos never leave the browser.
 const prefix = 'new-year-bunker@'+new URL(self.registration.scope).pathname+'@';
-const version = prefix+'1';
+const version = prefix+'2';
 const dir = self.registration.scope;
 const launch = new URL('./',dir).href;
-self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
+// Keep the current offline game until the replacement files are ready.
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const keys=await caches.keys();
+  const prior=keys.find(k=>k.startsWith(prefix)&&k!==version);
+  if(prior){
+    const from=await caches.open(prior);
+    const to=await caches.open(version);
+    const urls=(await from.keys()).map(req=>req.url).filter(url=>url.startsWith(dir));
+    if(urls.length)await to.addAll(urls.map(url=>new Request(url,{cache:'reload'})));
+  }
+  await self.skipWaiting();
+})()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   const keys=await caches.keys();
   await Promise.all(keys.filter(k=>k.startsWith(prefix)&&k!==version).map(k=>caches.delete(k)));

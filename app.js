@@ -46,7 +46,7 @@ if(round&&view?.event===round.event){
 }
 function toast(msg){const t=$('#toast');clearTimeout(toastTimer);t.textContent=msg;t.hidden=false;toastTimer=setTimeout(()=>t.hidden=true,3200)}
 function head(){
- $('#head').innerHTML=`<div class="brand">${ic('flake')}<span>Новогодний бункер</span></div>
+ $('#head').innerHTML=`<div class="brand">${ic('flake')}<span>Новогодний бедлам</span></div>
  <div class="tools">${btn('history','<span>История</span>','history','headbtn','aria-label="История"')}${btn('help','<span>Правила</span>','help','headbtn','aria-label="Правила"')}
  <button type="button" class="sound" data-do="sound" role="switch" aria-label="Озвучивать вердикт" aria-checked="${sound}" title="Озвучивать вердикт">${ic(sound?'volume':'mute')}<i class="switch"></i></button></div>`;
 }

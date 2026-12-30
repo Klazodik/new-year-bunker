@@ -68,7 +68,7 @@
  });
  if(!('serviceWorker' in navigator)||!window.isSecureContext||!window.caches)return state('failed');
  const safety=setTimeout(()=>{if(offline==='wait')state('failed')},25000);
- const version='new-year-bunker@'+new URL('./',location.href).pathname+'@1';
+ const version='new-year-bunker@'+new URL('./',location.href).pathname+'@2';
  const dir=new URL('./',location.href);
  const launch=dir.href;
  const urls=[
